@@ -24,21 +24,48 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f googleyourahh.zip
+          python3 - <<'PY'
+          import pathlib
+          import shutil
+          import zipfile
 
-          mkdir -p _tmp_extract
-          unzip -q googleyourahh.zip -d _tmp_extract
+          root = pathlib.Path(".")
+          matches = [p for p in root.iterdir() if p.is_file() and p.name.lower() == "googleyourahh.zip"]
+          if not matches:
+              found = ", ".join(sorted(p.name for p in root.iterdir()))
+              raise SystemExit(f"googleyourahh.zip not found in repo root. Root entries: {found}")
 
-          shopt -s dotglob nullglob
-          entries=(_tmp_extract/*)
-          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
-            cp -rf "${entries[0]}"/* .
-          else
-            cp -rf _tmp_extract/* .
-          fi
-          shopt -u dotglob nullglob
+          zip_path = matches[0]
+          tmp = root / "_tmp_extract"
+          if tmp.exists():
+              shutil.rmtree(tmp)
+          tmp.mkdir()
 
-          rm -rf _tmp_extract googleyourahh.zip
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              for info in zf.infolist():
+                  clean_name = info.filename.replace("\\", "/").lstrip("/")
+                  if not clean_name or clean_name.endswith("/"):
+                      continue
+                  target = (tmp / clean_name).resolve()
+                  if tmp.resolve() not in target.parents:
+                      raise SystemExit(f"Unsafe path in zip: {info.filename}")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with zf.open(info, "r") as src, open(target, "wb") as dst:
+                      shutil.copyfileobj(src, dst)
+
+          entries = [p for p in tmp.iterdir() if p.name != "__MACOSX"]
+          src_root = entries[0] if len(entries) == 1 and entries[0].is_dir() else tmp
+
+          for item in src_root.iterdir():
+              dest = root / item.name
+              if item.is_dir():
+                  shutil.copytree(item, dest, dirs_exist_ok=True)
+              else:
+                  shutil.copy2(item, dest)
+
+          shutil.rmtree(tmp)
+          zip_path.unlink()
+          PY
 
       - name: Commit and push changes to main
         run: |
