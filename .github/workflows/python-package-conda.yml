@@ -2,11 +2,6 @@ name: Unzip googleyourahh.zip to root
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - googleyourahh.zip
 
 permissions:
   contents: write
@@ -19,62 +14,36 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          lfs: true
 
-      - name: Unzip, copy to root, and clean up
+      - name: Unpack into root and clean up
         shell: bash
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import pathlib
-          import shutil
-          import zipfile
+          set -x
+          zip_file="$(find . -maxdepth 3 -not -path './.git/*' -iname '*.zip' | head -n 1)"
+          echo "FOUND_ZIP=$zip_file"
+          [ -n "$zip_file" ] || exit 1
 
-          root = pathlib.Path(".")
-          matches = [p for p in root.iterdir() if p.is_file() and p.name.lower() == "googleyourahh.zip"]
-          if not matches:
-              found = ", ".join(sorted(p.name for p in root.iterdir()))
-              raise SystemExit(f"googleyourahh.zip not found in repo root. Root entries: {found}")
+          rm -rf _tmp_extract
+          mkdir -p _tmp_extract
+          7z x -y "$zip_file" -o_tmp_extract || exit 1
 
-          zip_path = matches[0]
-          tmp = root / "_tmp_extract"
-          if tmp.exists():
-              shutil.rmtree(tmp)
-          tmp.mkdir()
+          shopt -s dotglob nullglob
+          items=(_tmp_extract/*)
+          if [ "${#items[@]}" -eq 1 ] && [ -d "${items[0]}" ]; then
+            cp -af "${items[0]}"/. .
+          else
+            cp -af _tmp_extract/. .
+          fi
+          shopt -u dotglob nullglob
 
-          with zipfile.ZipFile(zip_path, "r") as zf:
-              for info in zf.infolist():
-                  clean_name = info.filename.replace("\\", "/").lstrip("/")
-                  if not clean_name or clean_name.endswith("/"):
-                      continue
-                  target = (tmp / clean_name).resolve()
-                  if tmp.resolve() not in target.parents:
-                      raise SystemExit(f"Unsafe path in zip: {info.filename}")
-                  target.parent.mkdir(parents=True, exist_ok=True)
-                  with zf.open(info, "r") as src, open(target, "wb") as dst:
-                      shutil.copyfileobj(src, dst)
+          rm -rf _tmp_extract "$zip_file"
 
-          entries = [p for p in tmp.iterdir() if p.name != "__MACOSX"]
-          src_root = entries[0] if len(entries) == 1 and entries[0].is_dir() else tmp
-
-          for item in src_root.iterdir():
-              dest = root / item.name
-              if item.is_dir():
-                  shutil.copytree(item, dest, dirs_exist_ok=True)
-              else:
-                  shutil.copy2(item, dest)
-
-          shutil.rmtree(tmp)
-          zip_path.unlink()
-          PY
-
-      - name: Commit and push changes to main
+      - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@github.com"
           git add -A
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
-            exit 0
-          fi
-          git commit -m "Unpack googleyourahh.zip into repo root"
+          git diff --cached --quiet && exit 0
+          git commit -m "Unpack zip into repo root"
           git push origin main
