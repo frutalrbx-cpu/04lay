@@ -1,0 +1,53 @@
+name: Unzip googleyourahh.zip to root
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - googleyourahh.zip
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Unzip, copy to root, and clean up
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f googleyourahh.zip
+
+          mkdir -p _tmp_extract
+          unzip -q googleyourahh.zip -d _tmp_extract
+
+          shopt -s dotglob nullglob
+          entries=(_tmp_extract/*)
+          if [ "${#entries[@]}" -eq 1 ] && [ -d "${entries[0]}" ]; then
+            cp -rf "${entries[0]}"/* .
+          else
+            cp -rf _tmp_extract/* .
+          fi
+          shopt -u dotglob nullglob
+
+          rm -rf _tmp_extract googleyourahh.zip
+
+      - name: Commit and push changes to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Unpack googleyourahh.zip into repo root"
+          git push origin main
